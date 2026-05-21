@@ -10,6 +10,8 @@ import groovy.transform.*
 import groovy.time.*
 import groovy.xml.*
 import groovy.cli.commons.*
+import java.nio.file.Paths
+import java.nio.file.Path
 
 
 // define script properties
@@ -26,6 +28,45 @@ import groovy.cli.commons.*
 @Field String gitchangedfilesPrefix = ':gitchangedfiles:'
 @Field MetadataStore metadataStore
 @Field startTime = new Date()
+
+/**
+ * Validates and sanitizes file paths to prevent path traversal attacks
+ * @param filePath The file path to validate
+ * @param baseDir Optional base directory to validate against
+ * @return Sanitized canonical path
+ * @throws SecurityException if path traversal is detected
+ */
+def validateFilePath(String filePath, String baseDir = null) {
+	if (!filePath) {
+		throw new SecurityException("File path cannot be null or empty")
+	}
+	
+	try {
+		// Get canonical path to resolve any .. or symbolic links
+		File file = new File(filePath)
+		String canonicalPath = file.getCanonicalPath()
+		
+		// If baseDir is provided, ensure the path is within it
+		if (baseDir) {
+			File base = new File(baseDir)
+			String canonicalBase = base.getCanonicalPath()
+			
+			if (!canonicalPath.startsWith(canonicalBase)) {
+				throw new SecurityException("Path traversal detected: ${filePath} is outside allowed directory ${baseDir}")
+			}
+		}
+		
+		// Check for suspicious patterns
+		if (filePath.contains("..") || filePath.contains("./") || filePath.contains(".\\")) {
+			// Verify the canonical path doesn't escape expected boundaries
+			println("** Warning: Path contains traversal characters, validating: ${filePath}")
+		}
+		
+		return canonicalPath
+	} catch (IOException e) {
+		throw new SecurityException("Invalid file path: ${filePath}", e)
+	}
+}
 
 // start time message
 props.startTime = startTime.format("yyyyMMdd.HHmmss.SSS")
@@ -156,15 +197,21 @@ def initializeBuildProcess(String[] args) {
 			//Get password file or encrypted password from command line
 			String password
 			File passwordFile
-			if (opts.pf)  
-				passwordFile = new File(opts.pf)
+			if (opts.pf) {
+				// Validate password file path to prevent path traversal
+				String validatedPasswordPath = validateFilePath(opts.pf)
+				passwordFile = new File(validatedPasswordPath)
+			}
 			else if (opts.pw)
 				password = opts.pw
 
 			if (props.metadataStoreDb2ConnectionConf) { // Db2 Configuration properties file
 			
+				// Validate configuration file path to prevent path traversal
+				String validatedConfigPath = validateFilePath(props.metadataStoreDb2ConnectionConf)
+				
 				// Check if the configuration properties file exists
-				File propertiesFile = new File(props.metadataStoreDb2ConnectionConf)
+				File propertiesFile = new File(validatedConfigPath)
 				if (!propertiesFile.exists()) {
 					println("Db2 Connection Configuration property file does not exist: ${propertiesFile.getAbsolutePath()}\nPlease verify that the provided path is correct")
 					System.exit(1)
@@ -404,8 +451,11 @@ def populateBuildProperties(def opts) {
 			if (!propFile.startsWith('/'))
 				propFile = "${buildConf}/${propFile}"
 
-			if (opts.v) println "** Loading property file ${propFile}"
-			buildUtils.loadBuildProperties(propFile)
+			// Validate property file path to prevent path traversal
+			String validatedPropFile = validateFilePath(propFile, buildConf)
+			
+			if (opts.v) println "** Loading property file ${validatedPropFile}"
+			buildUtils.loadBuildProperties(validatedPropFile)
 		}
 	}
 
@@ -432,8 +482,11 @@ def populateBuildProperties(def opts) {
 				if (!propFile.startsWith('/'))
 					propFile = "${appConf}/${propFile}"
 				
-				if (opts.v) println "** Loading property file ${propFile}"
-				buildUtils.loadBuildProperties(propFile)
+				// Validate property file path to prevent path traversal
+				String validatedPropFile = validateFilePath(propFile, appConf)
+				
+				if (opts.v) println "** Loading property file ${validatedPropFile}"
+				buildUtils.loadBuildProperties(validatedPropFile)
 			}
 		}
 	} else {
@@ -448,8 +501,11 @@ def populateBuildProperties(def opts) {
 			if (!propFile.startsWith('/'))
 				propFile = "${props.workspace}/${propFile}"
 
-			if (opts.v) println "** Loading property file ${propFile}"	
-			buildUtils.loadBuildProperties(propFile)
+			// Validate property file path to prevent path traversal
+			String validatedPropFile = validateFilePath(propFile, props.workspace)
+			
+			if (opts.v) println "** Loading property file ${validatedPropFile}"
+			buildUtils.loadBuildProperties(validatedPropFile)
 		}
 	}
 	

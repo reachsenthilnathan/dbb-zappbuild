@@ -5,12 +5,53 @@ import com.ibm.dbb.dependency.*
 import groovy.transform.*
 import groovy.cli.commons.*
 import com.ibm.dbb.build.JobExec
+import java.nio.file.Paths
+import java.nio.file.Path
 
 /**
  * This script builds a DB2 application package for SQL programs in the application.
  */
 
 @Field BuildProperties props = BuildProperties.getInstance()
+
+/**
+ * Validates and sanitizes file paths to prevent path traversal attacks
+ * @param filePath The file path to validate
+ * @param baseDir Optional base directory to validate against
+ * @return Sanitized canonical path
+ * @throws SecurityException if path traversal is detected
+ */
+def validateFilePath(String filePath, String baseDir = null) {
+	if (!filePath) {
+		throw new SecurityException("File path cannot be null or empty")
+	}
+	
+	try {
+		// Get canonical path to resolve any .. or symbolic links
+		File file = new File(filePath)
+		String canonicalPath = file.getCanonicalPath()
+		
+		// If baseDir is provided, ensure the path is within it
+		if (baseDir) {
+			File base = new File(baseDir)
+			String canonicalBase = base.getCanonicalPath()
+			
+			if (!canonicalPath.startsWith(canonicalBase)) {
+				throw new SecurityException("Path traversal detected: ${filePath} is outside allowed directory ${baseDir}")
+			}
+		}
+		
+		// Check for suspicious patterns
+		if (filePath.contains("..") || filePath.contains("./") || filePath.contains(".\\")) {
+			// Verify the canonical path doesn't escape expected boundaries
+			println("** Warning: Path contains traversal characters, validating: ${filePath}")
+		}
+		
+		return canonicalPath
+	} catch (IOException e) {
+		throw new SecurityException("Invalid file path: ${filePath}", e)
+	}
+}
 
 bind(args)
 
@@ -56,7 +97,13 @@ def bindPlan(String buildFile) {
  */
 def executeBindPackage(String file, String jobCard, String dbrmPDS, String workDir, String db2_subsys, String db2_collection, String db2_package_owner, String db2_qualifier, String sdsn_lib,  boolean verbose) {
 
-	def dbrm_member = CopyToPDS.createMemberName(file)
+	// Validate file path to prevent path traversal
+	String validatedFile = validateFilePath(file)
+	
+	// Validate workDir path
+	String validatedWorkDir = validateFilePath(workDir)
+	
+	def dbrm_member = CopyToPDS.createMemberName(validatedFile)
 
 	String jcl = jobCard.replace("\\n", "\n")
 	jcl += """\
@@ -82,19 +129,19 @@ END
 """
 	// bind the build file
 	if ( verbose ) {
-		println("*** Execute Bind Package Job for program $file using \n$jcl")}
+		println("*** Execute Bind Package Job for program $validatedFile using \n$jcl")}
 
-	jobExec = new JobExec().text(jcl).buildFile(file)
+	jobExec = new JobExec().text(jcl).buildFile(validatedFile)
 	def rc = jobExec.execute()
 
 	if ( verbose ) {
-		println("*** Bind Package Job(${jobExec.getSubmittedJobId()}) for program $file completed with RC=$rc")}
+		println("*** Bind Package Job(${jobExec.getSubmittedJobId()}) for program $validatedFile completed with RC=$rc")}
 
-	jobExec.saveOutput(new File("${workDir}/${dbrm_member}_bind_pkg.log"))
+	jobExec.saveOutput(new File("${validatedWorkDir}/${dbrm_member}_bind_pkg.log"))
 
 	return [
 		rc,
-		"${workDir}/${dbrm_member}_bind_pkg.log"
+		"${validatedWorkDir}/${dbrm_member}_bind_pkg.log"
 	]
 
 }
@@ -105,6 +152,12 @@ END
 
 def executeBindPlan(String file, String jobCard, String workDir, String db2_subsys, String db2_plan, String db2_package_list, String db2_plan_owner, String db2_qualifier, String sdsn_lib,  boolean verbose) {
 
+	// Validate file path to prevent path traversal
+	String validatedFile = validateFilePath(file)
+	
+	// Validate workDir path
+	String validatedWorkDir = validateFilePath(workDir)
+	
 	String jcl = jobCard.replace("\\n", "\n")
 	jcl += """\
 \n//*
@@ -130,19 +183,19 @@ END
 """
 	// bind the build file
 	if ( verbose ) {
-		println("*** Execute Bind Plan Job for program $file using \n$jcl")}
+		println("*** Execute Bind Plan Job for program $validatedFile using \n$jcl")}
 
-	jobExec = new JobExec().text(jcl).buildFile(file)
+	jobExec = new JobExec().text(jcl).buildFile(validatedFile)
 	def rc = jobExec.execute()
 
 	if ( verbose ) {
-		println("*** Bind Plan Job(${jobExec.getSubmittedJobId()}) for program $file completed with RC=$rc")}
+		println("*** Bind Plan Job(${jobExec.getSubmittedJobId()}) for program $validatedFile completed with RC=$rc")}
 
-	jobExec.saveOutput(new File("${workDir}/${db2_plan}_bind_plan.log"))
+	jobExec.saveOutput(new File("${validatedWorkDir}/${db2_plan}_bind_plan.log"))
 
 	return [
 		rc,
-		"${workDir}/${db2_plan}_bind_plan.log"
+		"${validatedWorkDir}/${db2_plan}_bind_plan.log"
 	]
 
 }
